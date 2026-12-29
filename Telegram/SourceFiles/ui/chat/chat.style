@@ -282,6 +282,13 @@ historySendStatePosition: point(-17px, -19px);
 historyShortcutStateSpace: 18px;
 
 historyViewsSpace: 8px;
+historyForwardsTop: -18px;
+historyForwardsInIcon: icon {{ "mini_forward", msgInDateFg }};
+historyForwardsInSelectedIcon: icon {{ "mini_forward", msgInDateFgSelected }};
+historyForwardsOutIcon: icon {{ "mini_forward", historyOutIconFg }};
+historyForwardsOutSelectedIcon: icon {{ "mini_forward", historyOutIconFgSelected }};
+historyForwardsInvertedIcon: icon {{ "mini_forward", historySendingInvertedIconFg }};
+
 historyViewsWidth: 20px;
 historyPinWidth: 24px;
 historyViewsTop: -15px;
