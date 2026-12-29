@@ -4293,6 +4293,12 @@ FullMsgId ApiWrap::forwardMessages(
 	}
 
 	auto forwardFrom = collected.front().items.front()->history()->peer;
+	const auto scheduleInterval = action.options.staggerForwardedMessages
+		&& action.options.scheduled > 0
+		&& action.options.scheduled != Api::kScheduledUntilOnlineTimestamp
+		? action.options.scheduledMediaInterval
+		: 0;
+	auto forwardGroup = collected.front().items.front()->groupId();
 	auto fromEphemeral = false;
 	auto ids = QVector<MTPint>();
 	auto randomIds = QVector<MTPlong>();
@@ -4427,6 +4433,7 @@ FullMsgId ApiWrap::forwardMessages(
 			action.options.starsApproved -= std::min(
 				action.options.starsApproved,
 				peer->starsPerMessageChecked());
+			action.options.scheduled += scheduleInterval;
 			continue;
 		}
 		fromEphemeral = range.fromEphemeral;
@@ -4460,16 +4467,22 @@ FullMsgId ApiWrap::forwardMessages(
 				localId = newId;
 			}
 			const auto newFrom = item->history()->peer;
-			if (forwardFrom != newFrom) {
+			const auto newGroup = item->groupId();
+			const auto nextPost = !newGroup || newGroup != forwardGroup;
+			if (!ids.empty()
+				&& (forwardFrom != newFrom || (scheduleInterval && nextPost))) {
 				sendAccumulated();
-				forwardFrom = newFrom;
+				action.options.scheduled += scheduleInterval;
 			}
+			forwardFrom = newFrom;
+			forwardGroup = newGroup;
 			ids.push_back(range.fromEphemeral
 				? MTP_int(_session->ephemeralMessages().lookupId(item))
 				: MTP_int(item->id));
 			randomIds.push_back(MTP_long(randomId));
 		}
 		sendAccumulated();
+		action.options.scheduled += scheduleInterval;
 	}
 	_session->data().sendHistoryChangeNotifications();
 	return localId;
@@ -4721,16 +4734,21 @@ void ApiWrap::sendFiles(
 				&Ui::PreparedFile::sendAsVoice))) {
 		album = nullptr;
 	}
-	const auto to = FileLoadTaskOptions(action);
+	const auto baseTo = FileLoadTaskOptions(action);
 	const auto animationAsGif = !Data::RestrictionError(
 		action.history->peer,
 		ChatRestriction::SendGifs);
 	if (album) {
-		album->options = to.options;
+		album->options = baseTo.options;
 	}
 	auto tasks = std::vector<std::unique_ptr<Task>>();
 	tasks.reserve(list.files.size());
 	for (auto &file : list.files) {
+		auto to = baseTo;
+		if (!album && to.options.scheduled > 0
+			&& to.options.scheduled != Api::kScheduledUntilOnlineTimestamp) {
+			to.options.scheduled += file.scheduleOffset;
+		}
 		const auto uploadWithType = !album
 			? type
 			: (file.type == Ui::PreparedFile::Type::Photo

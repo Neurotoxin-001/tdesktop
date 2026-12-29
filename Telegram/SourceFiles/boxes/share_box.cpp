@@ -677,7 +677,17 @@ SendMenu::Details ShareBox::sendMenuDetails() const {
 		: SendMenu::Type::Scheduled;
 
 	// We can't support effect here because we don't have ChatHelpers::Show.
-	return { .type = type, .effectAllowed = false };
+	return {
+		.type = type,
+		.barePeerId = (selected.size() == 1)
+			? selected.front()->peer()->id.value
+			: 0,
+		.effectAllowed = false,
+		.forwardedMessagesCount = _descriptor.countMessagesCallback
+			? _descriptor.countMessagesCallback(TextWithTags())
+			: 0,
+		.forwardedPostsCount = _descriptor.forwardOptions.postsCount,
+	};
 }
 
 void ShareBox::showMenu(not_null<Ui::RpWidget*> parent) {
@@ -2178,7 +2188,28 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 			| (videoTimestamp.has_value()
 				? Flag::f_video_timestamp
 				: Flag(0));
-		const auto ranges = CollectForwardRanges(items);
+		const auto stagger = options.staggerForwardedMessages
+			&& options.scheduled > 0
+			&& options.scheduled != Api::kScheduledUntilOnlineTimestamp;
+		auto ranges = CollectForwardRanges(items);
+		if (stagger) {
+			auto batches = std::vector<ForwardRange>();
+			for (const auto &range : ranges) {
+				auto starts = HistoryView::Controls::ForwardedPostStarts(
+					range.items);
+				const auto count = int(starts.size());
+				starts.push_back(int(range.items.size()));
+				for (auto index = 0; index != count; ++index) {
+					batches.push_back({
+						.items = HistoryItemsList(
+							begin(range.items) + starts[index],
+							begin(range.items) + starts[index + 1]),
+						.fromEphemeral = range.fromEphemeral,
+					});
+				}
+			}
+			ranges = std::move(batches);
+		}
 		if (ranges.empty()) {
 			return;
 		}
@@ -2256,7 +2287,12 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 				}
 				finish(false);
 			};
+			auto offset = 0;
 			for (const auto &range : ranges) {
+				const auto scheduleOffset = offset;
+				if (stagger) {
+					offset += options.scheduledMediaInterval;
+				}
 				const auto msgCount = int(range.items.size());
 				const auto starsPaid = std::min(
 					options.starsApproved,
@@ -2267,6 +2303,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 				const auto item = range.items.front();
 				if (item->isSavedMusicItem()) {
 					auto action = Api::SendAction(effectiveThread, options);
+					action.options.scheduled += scheduleOffset;
 					action.options.starsApproved = starsPaid;
 					if (sublistPeer) {
 						action.replyTo.monoforumPeerId = sublistPeer->id;
@@ -2322,7 +2359,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 							? MTP_inputReplyToMonoForum(
 								sublistPeer->input())
 							: MTPInputReplyTo()),
-						MTP_int(options.scheduled),
+						MTP_int(options.scheduled + scheduleOffset),
 						MTP_int(options.scheduleRepeatPeriod),
 						MTP_inputPeerEmpty(),
 						Data::ShortcutIdToMTP(
@@ -2469,6 +2506,8 @@ void FastShareMessage(
 		.filterCallback = std::move(filterCallback),
 		.st = st,
 		.forwardOptions = {
+			.postsCount = int(
+				HistoryView::Controls::ForwardedPostStarts(items).size()),
 			.sendersCount = ItemsForwardSendersCount(items),
 			.captionsCount = ItemsForwardCaptionsCount(items),
 			.show = !hasOnlyForcedForwardedInfo

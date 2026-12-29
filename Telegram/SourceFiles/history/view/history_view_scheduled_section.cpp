@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_scheduled_section.h"
 
+#include "history/view/controls/history_view_forward_panel.h"
 #include "api/api_editing.h"
 #include "api/api_sending.h"
 #include "apiwrap.h"
@@ -657,7 +658,7 @@ bool ScheduledWidget::confirmSendingFiles(
 		(CanScheduleUntilOnline(_history->peer)
 			? Api::SendType::ScheduledToUser
 			: Api::SendType::Scheduled),
-		SendMenu::Details());
+		SendMenu::Details{ .barePeerId = _history->peer->id.value });
 	_sendFilesBox = box.data();
 
 	box->setConfirmedCallback(crl::guard(this, [=](
@@ -819,10 +820,14 @@ void ScheduledWidget::sendScheduled(Api::SendOptions initialOptions) {
 		return;
 	}
 	const auto callback = [=](Api::SendOptions options) { send(options); };
+	auto details = sendMenuDetails();
+	const auto &items = _composeControls->forwardItems();
+	details.forwardedMessagesCount = int(items.size());
+	details.forwardedPostsCount = int(Controls::ForwardedPostStarts(items).size());
 	controller()->show(PrepareScheduleBox(
 		this,
 		_show,
-		sendMenuDetails(),
+		details,
 		callback,
 		initialOptions));
 }
